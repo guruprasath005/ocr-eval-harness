@@ -1,0 +1,491 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>OCR Eval Harness</title>
+<style>
+  :root { --line:#d4d4d4; --bg:#fff; --panel:#fafafa; --ink:#111; --muted:#666; }
+  * { box-sizing: border-box; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; background: var(--bg); color: var(--ink); font-size: 13px; }
+  header { background: #000; color: #fff; padding: 10px 16px; font-weight: 700; letter-spacing: .5px; }
+  header .sub { color: #999; font-weight: 400; }
+  .wrap { display: grid; grid-template-columns: 240px 1fr; height: calc(100vh - 42px); }
+  .side { border-right: 1px solid var(--line); padding: 12px; overflow: auto; }
+  .main { padding: 14px; overflow: auto; }
+  h3 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+  button { cursor: pointer; border: 1px solid #000; background: #fff; color: #000; padding: 5px 12px; font-family: inherit; font-size: 12px; }
+  button:hover { background: #000; color: #fff; }
+  button.primary { background: #000; color: #fff; }
+  button.primary:hover { background: #333; }
+  input, select, textarea { width: 100%; padding: 6px; border: 1px solid var(--line); background: #fff; color: #000; font-family: inherit; font-size: 12px; }
+  textarea { resize: vertical; }
+  .doc, .page { padding: 6px 8px; cursor: pointer; border: 1px solid transparent; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .doc:hover, .page:hover { background: var(--panel); }
+  .doc.active, .page.active { background: #000; color: #fff; }
+  .del-x { visibility: hidden; font-size: 12px; padding: 0 4px; opacity: .6; }
+  .del-x:hover { opacity: 1; font-weight: 700; }
+  .doc:hover .del-x, .page:hover .del-x, .doc.active .del-x, .page.active .del-x { visibility: visible; }
+  .row { display: flex; gap: 8px; margin: 6px 0; align-items: center; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .card { border: 1px solid var(--line); padding: 10px; background: var(--bg); }
+  img.page-img { max-width: 100%; display: block; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--panel); padding: 8px; border: 1px solid var(--line); overflow: auto; }
+  /* three equal-height, individually scrollable panels */
+  .scroll-panel { height: 60vh; overflow: auto; border: 1px solid var(--line); background: var(--panel); padding: 8px; margin: 0; }
+  textarea.scroll-panel { width: 100%; resize: none; white-space: pre; }
+  .scroll-panel img.page-img { border: none; }
+  .metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; margin: 10px 0; }
+  .metric { border: 1px solid #000; padding: 8px; text-align: center; }
+  .metric .v { font-size: 20px; font-weight: 700; }
+  .metric .l { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .diff { line-height: 1.8; font-size: 13px; }
+  .diff .del { border: 1px solid #000; text-decoration: line-through; padding: 0 3px; }
+  .diff .ins { background: #000; color: #fff; padding: 0 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid var(--line); padding: 5px 7px; text-align: left; }
+  th { background: var(--panel); text-transform: uppercase; font-size: 10px; letter-spacing: .5px; }
+  .muted { color: var(--muted); }
+  hr { border: none; border-top: 1px solid var(--line); margin: 12px 0; }
+  .configbar { border: 2px solid #000; padding: 12px; margin-bottom: 14px; }
+  .configbar h4 { display:flex; justify-content:space-between; align-items:center; }
+  .label { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 2px; }
+</style>
+</head>
+<body>
+<header>OCR EVALUATION HARNESS &nbsp;<span class="sub">· SQLite-recorded</span></header>
+<div class="wrap">
+  <!-- SIDEBAR -->
+  <div class="side">
+    <h3>Documents</h3>
+    <div class="row">
+      <input id="newDocName" placeholder="Case Sheet 1">
+      <button class="primary" onclick="createDoc()">+</button>
+    </div>
+    <div id="docList"></div>
+
+    <hr>
+    <h3>Pages</h3>
+    <div id="pageList"><div class="muted">Select a document</div></div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+    <!-- ALWAYS-VISIBLE ENDPOINT CONFIG -->
+    <div class="configbar">
+      <h4>Model endpoint <span class="muted" id="cfgSaved" style="font-size:10px"></span></h4>
+      <div class="cols">
+        <div><div class="label">API type</div>
+          <select id="apiType">
+            <option value="openai">openai-compatible (/v1/chat/completions)</option>
+            <option value="ollama">ollama (/api/generate)</option>
+          </select></div>
+        <div><div class="label">Endpoint URL</div><input id="endpoint" placeholder="http://localhost:11434/api/generate"></div>
+        <div><div class="label">Model name</div><input id="model" placeholder="gemma3n:e4b"></div>
+      </div>
+      <div class="label" style="margin-top:8px">Prompt</div>
+      <textarea id="prompt" rows="4"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button onclick="testConn()">Test connection</button>
+        <button onclick="resetPrompt()" title="Restore the recommended strict OCR prompt">Reset prompt</button>
+        <span id="connStatus" class="muted" style="font-size:11px"></span>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:4px">Settings are saved in this browser. Paste any base URL — the path is auto-completed. Select a page below, then Run OCR.</div>
+    </div>
+
+    <div id="uploadArea"></div>
+    <div id="pageArea"><div class="muted">Create a document (type a name, click <b>+</b>), then select it to upload pages.</div></div>
+  </div>
+</div>
+
+<script>
+const DEFAULT_PROMPT = {{ default_prompt|tojson }};
+let curDoc = null, curPage = null;
+
+async function j(url, opts) { const r = await fetch(url, opts); return r.json(); }
+
+// ---- endpoint config (persistent, top bar) ----
+const PROMPT_VERSION = 'v2-strict';
+function restoreCfg() {
+  document.getElementById('endpoint').value = localStorage.getItem('endpoint') || '';
+  document.getElementById('model').value = localStorage.getItem('model') || '';
+  document.getElementById('apiType').value = localStorage.getItem('apiType') || 'openai';
+  // auto-migrate any old cached prompt to the current strict default
+  if (localStorage.getItem('promptVersion') !== PROMPT_VERSION) {
+    localStorage.setItem('prompt', DEFAULT_PROMPT);
+    localStorage.setItem('promptVersion', PROMPT_VERSION);
+  }
+  document.getElementById('prompt').value = localStorage.getItem('prompt') || DEFAULT_PROMPT;
+  ['endpoint','model','apiType','prompt'].forEach(id =>
+    document.getElementById(id).addEventListener('change', saveCfg));
+}
+function resetPrompt() {
+  document.getElementById('prompt').value = DEFAULT_PROMPT;
+  saveCfg();
+}
+function saveCfg() {
+  localStorage.setItem('endpoint', document.getElementById('endpoint').value);
+  localStorage.setItem('model', document.getElementById('model').value);
+  localStorage.setItem('apiType', document.getElementById('apiType').value);
+  localStorage.setItem('prompt', document.getElementById('prompt').value);
+  const s = document.getElementById('cfgSaved'); s.textContent = '✓ saved';
+  setTimeout(()=>s.textContent='', 1200);
+}
+
+// ---- test connection ----
+async function testConn() {
+  saveCfg();
+  const st = document.getElementById('connStatus');
+  st.textContent = 'testing…';
+  const body = {
+    api_type: document.getElementById('apiType').value,
+    endpoint: document.getElementById('endpoint').value.trim(),
+  };
+  if (!body.endpoint) { st.textContent = 'enter an endpoint URL first'; return; }
+  const r = await j('/api/test_connection', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if (r.ok) {
+    const models = (r.models||[]).filter(Boolean);
+    st.innerHTML = `✓ REACHABLE (HTTP ${r.status}) · ${models.length} model(s)` +
+      (models.length ? `<br><span class="muted">available: ${models.map(esc).join(', ')}</span>` : '');
+  } else {
+    st.innerHTML = `✗ NOT REACHABLE — ${esc(r.error||'unknown error')}`;
+  }
+}
+
+// ---- documents ----
+async function loadDocs() {
+  const {documents} = await j('/api/documents');
+  document.getElementById('docList').innerHTML = documents.map(d =>
+    `<div class="doc ${d.id===curDoc?'active':''}" onclick="selectDoc(${d.id})">
+       <span>${esc(d.name)} <span class="muted">(${d.page_count})</span></span>
+       <span class="del-x" title="Delete document" onclick="event.stopPropagation();deleteDoc(${d.id},'${esc(d.name)}')">✕</span>
+     </div>`).join('') || '<div class="muted">none yet</div>';
+}
+async function createDoc() {
+  const name = document.getElementById('newDocName').value.trim();
+  if (!name) return;
+  const r = await j('/api/documents', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name})});
+  if (r.error) return alert(r.error);
+  document.getElementById('newDocName').value='';
+  await loadDocs();
+}
+async function selectDoc(id) {
+  curDoc = id; curPage = null;
+  await loadDocs(); await loadPages();
+  renderUploadCard();
+  document.getElementById('pageArea').innerHTML = '<div class="muted">Upload a page above, or select a page from the sidebar to run OCR.</div>';
+  showLeaderboard();
+}
+
+function renderUploadCard() {
+  document.getElementById('uploadArea').innerHTML = `
+    <div class="card" style="margin-bottom:14px">
+      <h4 style="display:flex;justify-content:space-between;align-items:center">
+        <span>Upload page (image + ground-truth txt)</span>
+        <button onclick="downloadReport()" title="Download full evaluation report for this case sheet">⬇ Download report</button>
+      </h4>
+      <div class="cols">
+        <div><div class="label">Page number</div><input id="pgNum" type="number" min="1" placeholder="1"></div>
+        <div><div class="label">Page image (png / jpg)</div><input id="pgImg" type="file" accept="image/*"></div>
+        <div><div class="label">Ground-truth .txt (optional)</div><input id="pgGt" type="file" accept=".txt"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" onclick="uploadPage()">Upload page</button>
+        <span id="upStatus" class="muted" style="font-size:11px"></span>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:4px">Re-uploading the same page number replaces it. Add all pages (e.g. 1–7), then select one to run OCR.</div>
+    </div>`;
+}
+async function loadPages() {
+  const {pages} = await j(`/api/documents/${curDoc}/pages`);
+  document.getElementById('pageList').innerHTML = pages.map(p =>
+    `<div class="page ${p.id===curPage?'active':''}" onclick="selectPage(${p.id})">
+       <span>Page ${p.page_number}</span>
+       <span class="del-x" title="Delete page" onclick="event.stopPropagation();deletePage(${p.id},${p.page_number})">✕</span>
+     </div>`).join('')
+    || '<div class="muted">no pages</div>';
+}
+
+async function deleteDoc(id, name) {
+  if (!confirm(`Delete document "${name}" and all its pages + runs? This cannot be undone.`)) return;
+  await fetch(`/api/documents/${id}`, {method:'DELETE'});
+  if (curDoc === id) {
+    curDoc = null; curPage = null;
+    document.getElementById('uploadArea').innerHTML = '';
+    document.getElementById('pageArea').innerHTML = '<div class="muted">Create a document (type a name, click <b>+</b>), then select it to upload pages.</div>';
+    document.getElementById('pageList').innerHTML = '<div class="muted">Select a document</div>';
+    const lb = document.getElementById('lbCard'); if (lb) lb.remove();
+  }
+  await loadDocs();
+}
+
+async function deletePage(id, num) {
+  if (!confirm(`Delete page ${num} and its OCR runs? This cannot be undone.`)) return;
+  await fetch(`/api/pages/${id}`, {method:'DELETE'});
+  if (curPage === id) {
+    curPage = null;
+    document.getElementById('pageArea').innerHTML = '<div class="muted">Page deleted. Select another page or upload one.</div>';
+  }
+  await loadDocs(); await loadPages(); showLeaderboard();
+}
+
+// ---- pages ----
+async function uploadPage() {
+  if (!curDoc) return alert('Select a document first.');
+  const num = document.getElementById('pgNum').value;
+  const img = document.getElementById('pgImg').files[0];
+  const gt  = document.getElementById('pgGt').files[0];
+  if (!num || !img) return alert('page number + image are required');
+  const st = document.getElementById('upStatus'); st.textContent = 'uploading…';
+  const fd = new FormData();
+  fd.append('document_id', curDoc); fd.append('page_number', num); fd.append('image', img);
+  if (gt) fd.append('ground_truth', gt);
+  const r = await j('/api/pages', {method:'POST', body:fd});
+  if (r.error) { st.textContent=''; return alert(r.error); }
+  st.textContent = `✓ page ${num} saved`;
+  await loadDocs(); await loadPages();
+  selectPage(r.id);
+}
+
+async function selectPage(id) {
+  curPage = id; await loadPages();
+  const {page} = await j(`/api/pages/${id}`);
+  renderPage(page);
+}
+
+function renderPage(page) {
+  document.getElementById('pageArea').innerHTML = `
+    <div class="row" style="justify-content:space-between">
+      <h4 style="margin:0">Page ${page.page_number}</h4>
+      <div><button class="primary" onclick="runOcr(${page.id})">Run OCR</button>
+      <span id="runStatus" class="muted" style="margin-left:8px"></span></div>
+    </div>
+    <div class="cols" style="margin-top:10px">
+      <div class="card"><h4>Page image</h4>
+        <div class="scroll-panel"><img class="page-img" src="/uploads/${page.image_filename}"></div></div>
+      <div class="card"><h4>Ground truth <button onclick="saveGt(${page.id})" style="float:right">Save</button></h4>
+        <textarea id="gt" class="scroll-panel">${esc(page.ground_truth_text||'')}</textarea></div>
+      <div class="card"><h4>OCR output</h4>
+        <pre id="ocrOut" class="scroll-panel">${page.runs[0]?esc(page.runs[0].ocr_text):'— run a model —'}</pre></div>
+    </div>
+    <div id="metricsArea"></div>
+    <div class="card" style="margin-top:12px"><h4>Run history (this page)</h4>
+      <table><thead><tr><th>When</th><th>Model</th><th>Char acc</th><th>Word acc</th><th>CER</th><th>WER</th><th>Latency</th><th>Status</th></tr></thead>
+      <tbody>${page.runs.map(runRow).join('')||'<tr><td colspan=8 class="muted">no runs</td></tr>'}</tbody></table>
+    </div>`;
+  if (page.runs[0] && page.runs[0].status==='ok') showMetrics(page.runs[0], null);
+}
+
+function runRow(r) {
+  return `<tr><td class="muted">${(r.created_at||'').slice(0,19).replace('T',' ')}</td>
+    <td>${esc(r.model)}</td><td>${pct(r.char_accuracy)}</td><td>${pct(r.word_accuracy)}</td>
+    <td>${num(r.cer)}</td><td>${num(r.wer)}</td><td>${r.latency_ms}ms</td>
+    <td>${r.status==='ok'?'OK':'ERR '+esc((r.error||'').slice(0,40))}</td></tr>`;
+}
+
+async function saveGt(id) {
+  await j(`/api/pages/${id}/ground_truth`, {method:'PUT', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text:document.getElementById('gt').value})});
+  document.getElementById('runStatus').textContent='ground truth saved';
+}
+
+// ---- run ----
+async function runOcr(pageId) {
+  saveCfg();
+  const body = {
+    api_type: document.getElementById('apiType').value,
+    endpoint: document.getElementById('endpoint').value.trim(),
+    model: document.getElementById('model').value.trim(),
+    prompt: document.getElementById('prompt').value,
+  };
+  if (!body.endpoint || !body.model) return alert('Fill in endpoint + model in the top bar first.');
+  const st = document.getElementById('runStatus');
+  const out = document.getElementById('ocrOut');
+  out.textContent = '';
+  document.getElementById('metricsArea').innerHTML = '';
+
+  // live elapsed timer so you can see it's working
+  const t0 = Date.now();
+  const timer = setInterval(() => { st.textContent = `streaming… ${((Date.now()-t0)/1000).toFixed(0)}s`; }, 500);
+
+  try {
+    const resp = await fetch(`/api/pages/${pageId}/run_stream`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const line = buf.slice(0, idx).trim(); buf = buf.slice(idx+2);
+        if (!line.startsWith('data:')) continue;
+        const ev = JSON.parse(line.slice(5).trim());
+        if (ev.type === 'chunk') {
+          out.textContent += ev.text;
+          out.scrollTop = out.scrollHeight;
+        } else if (ev.type === 'done') {
+          clearInterval(timer);
+          st.textContent = `done in ${ev.latency_ms}ms`;
+          showMetrics(ev.metrics, ev.diff_html);
+          await refreshHistory(pageId);
+        } else if (ev.type === 'error') {
+          clearInterval(timer);
+          st.textContent = '';
+          alert('OCR failed: ' + ev.error);
+          await refreshHistory(pageId);
+        }
+      }
+    }
+  } catch (e) {
+    clearInterval(timer);
+    st.textContent = '';
+    alert('OCR request failed: ' + e);
+  }
+  clearInterval(timer);
+}
+
+async function refreshHistory(pageId) {
+  const {page} = await j(`/api/pages/${pageId}`);
+  const tbody = document.querySelector('#pageArea tbody');
+  if (tbody) tbody.innerHTML = page.runs.map(runRow).join('');
+  showLeaderboard();
+}
+
+function showMetrics(m, diffHtml) {
+  document.getElementById('metricsArea').innerHTML = `
+    <div class="metrics">
+      <div class="metric"><div class="v">${pct(m.char_accuracy)}</div><div class="l">Char accuracy</div></div>
+      <div class="metric"><div class="v">${pct(m.word_accuracy)}</div><div class="l">Word accuracy</div></div>
+      <div class="metric"><div class="v">${num(m.cer)}</div><div class="l">CER</div></div>
+      <div class="metric"><div class="v">${num(m.wer)}</div><div class="l">WER</div></div>
+    </div>
+    ${diffHtml!==null && diffHtml!==undefined ? `<div class="card"><h4>Word diff <span class="muted" style="text-transform:none">(struck = missed by OCR, inverted = added by OCR)</span></h4><div class="diff">${diffHtml}</div></div>`:''}`;
+}
+
+async function showLeaderboard() {
+  const {rows} = await j(`/api/documents/${curDoc}/leaderboard`);
+  let lb = document.getElementById('lbCard');
+  if (!rows.length) { if (lb) lb.remove(); return; }
+  const html = `<div id="lbCard" class="card" style="margin-top:12px"><h4>Model leaderboard (avg across pages)</h4>
+    <table><thead><tr><th>Model</th><th>Runs</th><th>Char acc</th><th>Word acc</th><th>CER</th><th>WER</th><th>Avg latency</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr><td>${esc(r.model)}</td><td>${r.runs}</td><td>${pct(r.avg_char_acc)}</td>
+      <td>${pct(r.avg_word_acc)}</td><td>${num(r.avg_cer)}</td><td>${num(r.avg_wer)}</td><td>${Math.round(r.avg_latency)}ms</td></tr>`).join('')}</tbody></table></div>`;
+  if (lb) lb.outerHTML = html;
+  else document.querySelector('.main').insertAdjacentHTML('beforeend', html);
+}
+
+// ---- report (built client-side from the DB API, downloaded as standalone HTML) ----
+async function downloadReport() {
+  if (!curDoc) return alert('Select a document first.');
+  const docs = (await j('/api/documents')).documents;
+  const doc = docs.find(d => d.id === curDoc);
+  const pages = (await j(`/api/documents/${curDoc}/pages`)).pages;
+  const lb = (await j(`/api/documents/${curDoc}/leaderboard`)).rows;
+  const pageData = [];
+  for (const p of pages) {
+    const {page} = await j(`/api/pages/${p.id}`);
+    pageData.push(page);
+  }
+  const html = buildReportHtml(doc, pageData, lb);
+  const blob = new Blob([html], {type:'text/html'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `OCR_report_${(doc.name||'doc').replace(/[^\w-]+/g,'_')}.html`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function buildReportHtml(doc, pages, lb) {
+  const now = new Date().toLocaleString();
+  const totalRuns = pages.reduce((n,p)=>n+p.runs.length, 0);
+  const okRuns = pages.reduce((n,p)=>n+p.runs.filter(r=>r.status==='ok').length, 0);
+
+  const lbRows = lb.map(r=>`<tr><td>${esc(r.model)}</td><td>${esc(r.api_type)}</td><td>${r.runs}</td>
+    <td>${pct(r.avg_char_acc)}</td><td>${pct(r.avg_word_acc)}</td><td>${num(r.avg_cer)}</td>
+    <td>${num(r.avg_wer)}</td><td>${Math.round(r.avg_latency)} ms</td></tr>`).join('')
+    || '<tr><td colspan="8">No completed runs yet.</td></tr>';
+
+  const pageSections = pages.map(p => {
+    const best = p.runs.filter(r=>r.status==='ok').sort((a,b)=>(b.char_accuracy||0)-(a.char_accuracy||0))[0];
+    const runRows = p.runs.map(r=>`<tr>
+      <td>${(r.created_at||'').slice(0,19).replace('T',' ')}</td>
+      <td>${esc(r.model)}</td>
+      <td>${pct(r.char_accuracy)}</td><td>${pct(r.word_accuracy)}</td>
+      <td>${num(r.cer)}</td><td>${num(r.wer)}</td>
+      <td>${r.edit_distance_char??'—'}</td><td>${r.ref_char_len??'—'}/${r.hyp_char_len??'—'}</td>
+      <td>${r.latency_ms} ms</td>
+      <td>${r.status==='ok'?'OK':'ERROR: '+esc(r.error||'')}</td></tr>`).join('')
+      || '<tr><td colspan="10">No runs for this page.</td></tr>';
+    return `<section class="page">
+      <h3>Page ${p.page_number}</h3>
+      <table><thead><tr><th>When</th><th>Model</th><th>Char acc</th><th>Word acc</th>
+        <th>CER</th><th>WER</th><th>Char edits</th><th>Ref/Hyp chars</th><th>Latency</th><th>Status</th></tr></thead>
+        <tbody>${runRows}</tbody></table>
+      <div class="tt">
+        <div><h4>Ground truth</h4><pre>${esc(p.ground_truth_text||'(none)')}</pre></div>
+        <div><h4>Best OCR output${best?` — ${esc(best.model)} (${pct(best.char_accuracy)} char acc)`:''}</h4>
+          <pre>${best?esc(best.ocr_text):'(no successful run)'}</pre></div>
+      </div>
+    </section>`;
+  }).join('');
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>OCR Report — ${esc(doc.name)}</title>
+  <style>
+    body{font-family:ui-monospace,Menlo,monospace;max-width:1100px;margin:24px auto;padding:0 16px;color:#111;font-size:13px}
+    h1{border-bottom:3px solid #000;padding-bottom:8px}
+    h2{margin-top:32px;border-bottom:1px solid #999;padding-bottom:4px}
+    h3{margin-top:26px;background:#000;color:#fff;padding:6px 10px}
+    table{width:100%;border-collapse:collapse;margin:10px 0;font-size:12px}
+    th,td{border:1px solid #bbb;padding:5px 7px;text-align:left}
+    th{background:#f0f0f0;text-transform:uppercase;font-size:10px;letter-spacing:.5px}
+    pre{white-space:pre-wrap;word-break:break-word;background:#fafafa;border:1px solid #ddd;padding:8px;max-height:420px;overflow:auto}
+    .tt{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    .meta td:first-child{font-weight:700;width:200px;background:#f6f6f6}
+    .defs dt{font-weight:700;margin-top:8px}.defs dd{margin:2px 0 0 0;color:#333}
+    @media print{h3{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style></head><body>
+  <h1>OCR Evaluation Report</h1>
+  <table class="meta">
+    <tr><td>Case sheet</td><td>${esc(doc.name)}</td></tr>
+    <tr><td>Generated</td><td>${now}</td></tr>
+    <tr><td>Pages</td><td>${pages.length}</td></tr>
+    <tr><td>Total OCR runs</td><td>${totalRuns} (${okRuns} successful)</td></tr>
+    <tr><td>Source</td><td>OCR Evaluation Harness — SQLite database (ocr_eval.db)</td></tr>
+  </table>
+
+  <h2>How to read this report</h2>
+  <dl class="defs">
+    <dt>Char accuracy</dt><dd>Percentage of characters that match the ground truth. Higher is better. Computed as 1 − CER.</dd>
+    <dt>Word accuracy</dt><dd>Percentage of whitespace-separated words that match. Higher is better. Computed as 1 − WER.</dd>
+    <dt>CER — Character Error Rate</dt><dd>Levenshtein edit distance between OCR output and ground truth, divided by the number of ground-truth characters. Lower is better; 0 = perfect. A value of 0.33 means ~33 character edits per 100 reference characters.</dd>
+    <dt>WER — Word Error Rate</dt><dd>Same idea at the word level. Lower is better. Usually higher than CER because a single wrong character makes an entire word count as wrong.</dd>
+    <dt>Char edits</dt><dd>Raw number of character insert/delete/substitute operations needed to turn the OCR output into the ground truth.</dd>
+    <dt>Ref/Hyp chars</dt><dd>Character count of the ground-truth (reference) vs the OCR output (hypothesis). Large mismatches indicate the model dropped or added a lot of text.</dd>
+    <dt>Latency</dt><dd>Wall-clock time the model took to produce the transcription for that page.</dd>
+  </dl>
+
+  <h2>Model leaderboard (averaged across all pages)</h2>
+  <table><thead><tr><th>Model</th><th>API</th><th>Runs</th><th>Avg char acc</th><th>Avg word acc</th>
+    <th>Avg CER</th><th>Avg WER</th><th>Avg latency</th></tr></thead><tbody>${lbRows}</tbody></table>
+
+  <h2>Per-page results</h2>
+  ${pageSections}
+
+  <p style="margin-top:40px;color:#888">Generated by OCR Evaluation Harness. All figures read directly from the SQLite database.</p>
+  </body></html>`;
+}
+
+// ---- helpers ----
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function pct(x){ return x===null||x===undefined?'—':(x*100).toFixed(1)+'%'; }
+function num(x){ return x===null||x===undefined?'—':(+x).toFixed(3); }
+
+restoreCfg();
+loadDocs();
+</script>
+</body>
+</html>

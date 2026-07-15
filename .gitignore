@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Application data — never commit (patient images, DB with runs + internal endpoint)
+uploads/*
+!uploads/.gitkeep
+ocr_eval.db
+ocr_eval.db-wal
+ocr_eval.db-shm
+
+# OS
+.DS_Store
